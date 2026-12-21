@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ff2e88">
+<title>Line of sight</title>
+<meta name="description" content="Drop a pin anywhere on Earth and see exactly which ground is visible from that spot, with hills and mountains blocking the view, Earth curvature and refraction included.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#15171b);--ink:light-dark(#14161a,#eef0f3);--mute:light-dark(#5d6470,#9ba3ae);--line:light-dark(#e3e6ea,#2a2e36);--chip:light-dark(#f1f3f5,#1f232a);--acc:#ff2e88;--peek:86px}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#map{position:fixed;top:0;left:0;right:0;bottom:calc(var(--peek) + env(safe-area-inset-bottom));background:#aad3df}
+.leaflet-container{font:inherit}
+.vs{image-rendering:pixelated}
+.pin{background:none;border:0}
+#prog{position:fixed;z-index:1200;top:0;left:0;height:3px;width:0;background:var(--acc);transition:width .2s;pointer-events:none}
+</style>
+<div id="map" aria-label="Map. Tap to place the viewpoint."></div>
+<div id="prog"></div>
+
+<style>
+#top{position:fixed;z-index:1100;top:calc(env(safe-area-inset-top) + 10px);left:10px;right:10px;max-width:520px;display:flex;gap:8px}
+#qf{flex:1;display:flex;align-items:center;background:var(--bg);border-radius:14px;box-shadow:0 2px 14px #0003;position:relative}
+#q{flex:1;border:0;background:none;font-size:16px;padding:0 14px;height:48px;outline:none}
+#qf button{border:0;background:none;height:48px;padding:0 14px;font-weight:600;color:var(--acc);cursor:pointer}
+.ib{flex:none;width:48px;height:48px;border:0;border-radius:14px;background:var(--bg);box-shadow:0 2px 14px #0003;display:grid;place-items:center;cursor:pointer}
+.ib svg{width:22px;height:22px}
+#res{position:absolute;top:56px;left:0;right:0;background:var(--bg);border-radius:14px;box-shadow:0 4px 18px #0003;overflow:hidden;display:none}
+#res.on{display:block}
+#res button{display:block;width:100%;text-align:left;padding:12px 14px;border:0;background:none;border-top:1px solid var(--line);cursor:pointer;font-size:15px;line-height:1.35}
+#res button:first-child{border-top:0}
+#res p{margin:0;padding:12px 14px;color:var(--mute);font-size:15px}
+#toast{position:fixed;z-index:1300;left:50%;top:calc(env(safe-area-inset-top) + 70px);transform:translateX(-50%);background:#14161a;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;max-width:calc(100% - 32px);box-shadow:0 4px 16px #0004;opacity:0;pointer-events:none;transition:opacity .25s}
+#toast.on{opacity:1}
+</style>
+<div id="top">
+  <form id="qf" role="search">
+    <input id="q" type="search" placeholder="Search a place or paste lat, lon" autocomplete="off" enterkeyhint="search" aria-label="Search a place or coordinates">
+    <button type="submit">Go</button>
+    <div id="res"></div>
+  </form>
+  <button class="ib" id="loc" type="button" aria-label="Use my location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg></button>
+</div>
+<div id="toast" role="status"></div>
+
+<style>
+#sheet{position:fixed;z-index:1000;left:0;right:0;bottom:0;background:var(--bg);border-radius:20px 20px 0 0;box-shadow:0 -4px 24px #0003;max-height:74dvh;display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+#grab{border:0;background:none;padding:8px 16px 10px;text-align:left;cursor:pointer;display:block;width:100%;flex:none;min-height:var(--peek)}
+#grab::before{content:"";display:block;width:40px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 8px}
+#sum{display:block;font:600 20px/1.2 "Barlow Semi Condensed",Barlow,sans-serif}
+#sub{display:block;color:var(--mute);font-size:14px;margin-top:2px}
+#body{overflow-y:auto;overscroll-behavior:contain;padding:0 16px 20px;display:none}
+#sheet.open #body{display:block}
+.row{padding:14px 0;border-top:1px solid var(--line)}
+.lab{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-weight:600;margin-bottom:8px}
+.lab small{color:var(--mute);font-weight:400;font-size:13px;text-align:right}
+.seg{display:flex;background:var(--chip);border-radius:12px;padding:3px;gap:3px}
+.seg button{flex:1;min-height:42px;border:0;border-radius:9px;background:none;cursor:pointer;font-weight:500;font-size:15px;line-height:1.15;padding:4px 6px}
+.seg button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 4px #0002;color:var(--acc);font-weight:600}
+.num{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.num input{width:92px;height:44px;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg)}
+.num em{font-style:normal;color:var(--mute);margin-right:4px}
+.chip{height:38px;padding:0 12px;border-radius:19px;border:0;background:var(--chip);cursor:pointer;font-size:14px}
+input[type=range]{width:100%;accent-color:var(--acc);height:34px;margin:0}
+.tog{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+.tog input{width:22px;height:22px;accent-color:var(--acc);margin:0}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;padding:14px 0}
+.stats div b{display:block;font:600 22px/1.1 "Barlow Semi Condensed",Barlow,sans-serif}
+.stats div span{font-size:13px;color:var(--mute)}
+.key{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;color:var(--mute);padding-bottom:12px}
+.key i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+#chk{display:none}
+#chk.on{display:block}
+#chkTxt{font-weight:600;font-size:17px;margin:0 0 4px}
+#chkSub{color:var(--mute);font-size:14px;margin:0 0 8px}
+#prof{width:100%;height:170px;display:block;border-radius:10px;background:var(--chip)}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}
+#warn{color:#d9480f;font-size:14px;margin:0;display:none}
+details{font-size:15px;color:var(--mute)}
+details summary{cursor:pointer;min-height:40px;display:flex;align-items:center;color:var(--ink);font-weight:600}
+details ul{padding-left:18px;margin:4px 0 0}
+details li{margin-bottom:6px}
+details a{color:var(--acc)}
+@media(min-width:900px){
+  #sheet{top:0;right:auto;width:380px;max-height:none;border-radius:0;box-shadow:2px 0 18px #0002}
+  #sheet #body{display:block}
+  #grab{cursor:default;padding-top:18px}#grab::before{display:none}
+  #map{left:380px;bottom:0}
+  #top{left:390px}
+}
+</style>
+<section id="sheet">
+  <button id="grab" type="button" aria-expanded="false" aria-controls="body">
+    <span id="sum">Line of sight</span>
+    <span id="sub">Tap the map to place a viewpoint</span>
+  </button>
+  <div id="body">
+    <div class="seg" id="mode" role="group" aria-label="What a tap on the map does">
+      <button type="button" data-v="view">Tap moves viewpoint</button>
+      <button type="button" data-v="check">Tap checks a point</button>
+    </div>
+
+    <div class="stats" id="stats">
+      <div><b id="sPct">–</b><span>of ground in range is visible</span></div>
+      <div><b id="sArea">–</b><span>visible area</span></div>
+      <div><b id="sFar">–</b><span id="sFarL">farthest visible ground</span></div>
+      <div><b id="sHor">–</b><span>sea-level horizon</span></div>
+      <div><b id="sGround">–</b><span>ground height at pin</span></div>
+      <div><b id="sEye">–</b><span>eye height above sea level</span></div>
+    </div>
+    <div class="key"><span><i style="background:#ff2e88"></i>Visible</span><span><i style="background:#0b1020"></i>Hidden by terrain</span><span id="sCell"></span></div>
+    <p id="warn"></p>
+
+    <div class="row" id="chk">
+      <p id="chkTxt"></p>
+      <p id="chkSub"></p>
+      <canvas id="prof" aria-label="Terrain profile between viewpoint and checked point"></canvas>
+    </div>
+
+    <div class="row">
+      <div class="lab">Eye height <small>above the ground at the pin</small></div>
+      <div class="num"><input id="ho" type="number" inputmode="decimal" min="0" max="20000" step="any" aria-label="Eye height in metres"><em>m</em>
+        <button class="chip" type="button" data-ho="1.7">Standing</button><button class="chip" type="button" data-ho="10">Roof</button><button class="chip" type="button" data-ho="30">Mast</button><button class="chip" type="button" data-ho="100">Tower</button></div>
+    </div>
+    <div class="row">
+      <div class="lab">Target height <small>what you're looking for, above its ground</small></div>
+      <div class="num"><input id="ht" type="number" inputmode="decimal" min="0" max="20000" step="any" aria-label="Target height in metres"><em>m</em>
+        <button class="chip" type="button" data-ht="0">Ground</button><button class="chip" type="button" data-ht="2">Person</button><button class="chip" type="button" data-ht="15">Building</button><button class="chip" type="button" data-ht="50">Mast</button></div>
+    </div>
+    <div class="row">
+      <div class="lab">Range <small id="rv"></small></div>
+      <input id="rad" type="range" min="0" max="15" step="1" aria-label="Range">
+    </div>
+    <div class="row">
+      <div class="lab">Detail <small>finer is slower</small></div>
+      <div class="seg" id="qual" role="group" aria-label="Detail"><button type="button" data-v="0">Fast</button><button type="button" data-v="1">Balanced</button><button type="button" data-v="2">Fine</button></div>
+    </div>
+    <div class="row">
+      <div class="lab">Curvature &amp; refraction</div>
+      <div class="seg" id="refr" role="group" aria-label="Refraction model"><button type="button" data-v="0">Geometric</button><button type="button" data-v="1">Light (k 1.15)</button><button type="button" data-v="2">Radio (k 4/3)</button></div>
+    </div>
+    <div class="row">
+      <div class="lab">Overlay <small id="opv"></small></div>
+      <input id="op" type="range" min="15" max="100" step="5" aria-label="Overlay opacity">
+      <label class="tog"><input id="shade" type="checkbox"> Darken hidden ground</label>
+    </div>
+    <div class="row">
+      <div class="lab">Map</div>
+      <div class="seg" id="lay" role="group" aria-label="Base map"><button type="button" data-v="0">Streets</button><button type="button" data-v="1">Topo</button><button type="button" data-v="2">Satellite</button></div>
+    </div>
+    <div class="row acts">
+      <button class="btn p" type="button" id="share">Copy link to this view</button>
+      <button class="btn" type="button" id="fit">Zoom to range</button>
+    </div>
+    <div class="row">
+      <details>
+        <summary>How it works &amp; limits</summary>
+        <ul>
+          <li>Elevation comes from <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a> (SRTM, GMTED, ETOPO1 and others): around 30 m detail on most land, coarser near the poles and at sea.</li>
+          <li>The tool casts thousands of sight lines out from your eye, one per grid cell at the edge of the range, and marks each cell as visible or hidden. The cell size depends on range and detail and is shown next to the key.</li>
+          <li>It models bare earth only. Trees and buildings aren't in the data, so in forest or towns it shows more than you'd really see.</li>
+          <li>Earth curvature is always applied. Light refraction (k ≈ 1.15) suits normal visual conditions; Radio (k = 4/3) is the standard VHF/UHF assumption.</li>
+          <li>The sea is treated as a flat surface at 0 m, so land below sea level (the Dead Sea, Death Valley) is treated as sea level too.</li>
+          <li>Works anywhere between 85° N and 85° S, including across the 180° meridian. The polar caps beyond that aren't covered by the map projection.</li>
+        </ul>
+      </details>
+    </div>
+  </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const A=6378137,RE=6371000,TILE=256,MAXLAT=85.0511,D2R=Math.PI/180;
+const RAD=[1,2,3,5,7,10,15,20,30,40,50,75,100,150,200,300];
+const Q=[350,650,1000];
+const K=[1,1/(1-0.13),4/3];
+const VIS=(255<<24|0x88<<16|0x2e<<8|0xff)>>>0, HID=(255<<24|0x20<<16|0x10<<8|0x0b)>>>0;
+const ELEV='https://s3.amazonaws.com/elevation-tiles-prod/terrarium/';
+
+const st={lat:-36.4559,lon:148.2636,ho:1.7,ht:0,R:50,q:1,k:1,layer:1,shade:true,op:60,mode:'view'};
+try{const s=JSON.parse(localStorage.getItem('los-prefs')||'{}');for(const k of['ho','ht','R','q','k','layer','shade','op'])if(k in s)st[k]=s[k]}catch(e){}
+const hp=location.hash.slice(1).split(',').map(Number);
+const fromHash=hp.length>=2&&hp.every(Number.isFinite);
+if(fromHash){st.lat=hp[0];st.lon=hp[1];if(hp[2]>=0)st.ho=hp[2];if(hp[3]>=0)st.ht=hp[3];if(hp[4]>0)st.R=hp[4]}
+st.lat=Math.max(-MAXLAT,Math.min(MAXLAT,st.lat));
+
+/* ---------- maths ---------- */
+const lon2x=(lon,S)=>(lon+180)/360*S;
+const lat2y=(lat,S)=>{const s=Math.sin(lat*D2R);return(0.5-Math.log((1+s)/(1-s))/(4*Math.PI))*S};
+const y2lat=(y,S)=>Math.atan(Math.sinh(Math.PI*(1-2*y/S)))/D2R;
+const x2lon=(x,S)=>x/S*360-180;
+
+function plan(lat,lon,Rm,cells){
+  const dl=Rm/RE/D2R,latN=Math.min(MAXLAT,lat+dl),latS=Math.max(-MAXLAT,lat-dl);
+  const cmin=Math.max(0.02,Math.min(Math.cos(latN*D2R),Math.cos(latS*D2R)));
+  const dlon=Math.min(180,dl/cmin);
+  let z=Math.round(Math.log2(2*Math.PI*A*Math.cos(lat*D2R)*cells/(TILE*Rm)));
+  z=Math.max(1,Math.min(15,z));
+  for(;;){
+    const S=TILE*2**z,n=2**z;
+    const tx0=Math.floor(lon2x(lon-dlon,S)/TILE),tx1=Math.floor(lon2x(lon+dlon,S)/TILE);
+    const ty0=Math.max(0,Math.floor(lat2y(latN,S)/TILE)),ty1=Math.min(n-1,Math.floor(lat2y(latS,S)/TILE));
+    const w=(tx1-tx0+1)*TILE,h=(ty1-ty0+1)*TILE;
+    if((w<=3072&&h<=3072)||z<=1)return{z,S,tx0,tx1,ty0,ty1,w,h,X0:tx0*TILE,Y0:ty0*TILE};
+    z--;
+  }
+}
+
+// <vs>
+function viewshed(g,p){
+  const {elev,w,h,rowMpp}=g,vis=new Uint8Array(w*h);
+  const oc=Math.min(w-1,Math.max(0,Math.floor(p.ox))),orow=Math.min(h-1,Math.max(0,Math.floor(p.oy)));
+  const e0=elev[orow*w+oc],Z0=e0+p.ho;
+  let minM=Infinity;for(let r=0;r<h;r++)if(rowMpp[r]<minM)minM=rowMpp[r];
+  const N=Math.max(360,Math.min(24000,Math.ceil(2*Math.PI*(p.Rm/minM)*1.2)));
+  const step=0.9,two=2*p.kRe;
+  let far=0,fx=p.ox,fy=p.oy;
+  vis[orow*w+oc]=2;
+  for(let i=0;i<N;i++){
+    const a=i/N*2*Math.PI,dx=Math.cos(a)*step,dy=Math.sin(a)*step;
+    let x=p.ox,y=p.oy,d=0,mx=-Infinity;
+    for(;;){
+      x+=dx;y+=dy;
+      if(x<0||y<0||x>=w||y>=h)break;
+      const r=y|0,c=x|0;
+      d+=step*rowMpp[r];
+      if(d>p.Rm)break;
+      const k=r*w+c,zz=elev[k]-d*d/two,s=(zz-Z0)/d,t=(zz+p.ht-Z0)/d;
+      if(t>=mx){vis[k]=2;if(d>far){far=d;fx=x;fy=y}}
+      else if(vis[k]===0)vis[k]=1;
+      if(s>mx)mx=s;
+    }
+  }
+  let va=0,ta=0;
+  for(let r=0;r<h;r++){const m2=rowMpp[r]*rowMpp[r],o=r*w;for(let c=0;c<w;c++){const v=vis[o+c];if(v){ta+=m2;if(v===2)va+=m2}}}
+  return{vis,e0,Z0,far,fx,fy,va,ta,N};
+}
+// </vs>
+
+/* ---------- elevation tiles ---------- */
+const cache=new Map(),CMAX=140;
+const tc=document.createElement('canvas');tc.width=tc.height=TILE;
+const tctx=tc.getContext('2d',{willReadFrequently:true});
+function getTile(z,x,y){
+  const n=2**z,xx=((x%n)+n)%n,key=z+'/'+xx+'/'+y;
+  if(cache.has(key)){const v=cache.get(key);cache.delete(key);cache.set(key,v);return Promise.resolve(v)}
+  return new Promise(res=>{
+    const img=new Image();img.crossOrigin='anonymous';
+    img.onload=()=>{
+      try{
+        tctx.clearRect(0,0,TILE,TILE);tctx.drawImage(img,0,0);
+        const d=tctx.getImageData(0,0,TILE,TILE).data,a=new Float32Array(TILE*TILE);
+        for(let i=0,j=0;i<a.length;i++,j+=4){const e=d[j]*256+d[j+1]+d[j+2]/256-32768;a[i]=e<0?0:e}
+        cache.set(key,a);while(cache.size>CMAX)cache.delete(cache.keys().next().value);
+        res(a);
+      }catch(e){res(null)}
+    };
+    img.onerror=()=>res(null);
+    img.src=ELEV+z+'/'+xx+'/'+y+'.png';
+  });
+}
+async function loadTiles(p,my){
+  const list=[];for(let ty=p.ty0;ty<=p.ty1;ty++)for(let tx=p.tx0;tx<=p.tx1;tx++)list.push([tx,ty]);
+  const out=new Array(list.length);let i=0,done=0,miss=0;
+  const work=async()=>{while(i<list.length){const j=i++;out[j]=await getTile(p.z,list[j][0],list[j][1]);if(!out[j])miss++;done++;if(my===token)prog(done/list.length)}};
+  await Promise.all(Array.from({length:Math.min(8,list.length)},work));
+  return{list,out,miss};
+}
+function build(p,lt){
+  const{w,h}=p,elev=new Float32Array(w*h);
+  lt.list.forEach(([tx,ty],j)=>{const a=lt.out[j];if(!a)return;const ox=(tx-p.tx0)*TILE,oy=(ty-p.ty0)*TILE;for(let r=0;r<TILE;r++)elev.set(a.subarray(r*TILE,(r+1)*TILE),(oy+r)*w+ox)});
+  const rowMpp=new Float64Array(h);
+  for(let r=0;r<h;r++)rowMpp[r]=2*Math.PI*A*Math.cos(y2lat(p.Y0+r+0.5,p.S)*D2R)/p.S;
+  return Object.assign({},p,{elev,rowMpp,miss:lt.miss,tiles:lt.list.length});
+}
+
+/* ---------- map ---------- */
+const coarse=matchMedia('(pointer:coarse)').matches;
+const map=L.map('map',{zoomControl:!coarse,minZoom:2,maxBounds:[[-MAXLAT,-1e5],[MAXLAT,1e5]],maxBoundsViscosity:1,tapTolerance:12}).setView([st.lat,st.lon],9);
+if(map.zoomControl)map.zoomControl.setPosition('bottomright');
+const OSM='© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const LAYERS=[
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:20,attribution:OSM+' © <a href="https://carto.com/attributions">CARTO</a>'}),
+  L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{subdomains:'abc',maxZoom:17,attribution:OSM+', SRTM | © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)'}),
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics'})
+];
+map.attributionControl.setPrefix(false).addAttribution('Elevation: <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a>');
+let base=LAYERS[st.layer]||LAYERS[0];base.addTo(map);
+
+const pinIcon=L.divIcon({className:'pin',iconSize:[34,46],iconAnchor:[17,44],html:'<svg viewBox="0 0 34 46" width="34" height="46"><path d="M17 2C9 2 3 8 3 16c0 10.5 14 27 14 27s14-16.5 14-27C31 8 25 2 17 2z" fill="#ff2e88" stroke="#fff" stroke-width="2.5"/><circle cx="17" cy="16" r="5.5" fill="#fff"/></svg>'});
+const marker=L.marker([st.lat,st.lon],{icon:pinIcon,draggable:true,autoPan:true,keyboard:true,title:'Viewpoint'}).addTo(map);
+const ring=L.circle([st.lat,st.lon],{radius:st.R*1000,color:'#ff2e88',weight:2,fill:false,dashArray:'5 7',interactive:false}).addTo(map);
+let ov=null,ovUrl=null,farLine=null,farDot=null,tgtLine=null,tgtDot=null;
+let grid=null,res=null,token=0,lastCheck=null,lastProf=null;
+
+/* ---------- UI helpers ---------- */
+const progEl=$('prog');
+function prog(f){if(f==null){progEl.style.width='0';return}progEl.style.width=Math.max(4,f*100)+'%'}
+let tt;function toast(m,ms=2600){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),ms)}
+function seg(id,val,fn){const el=$(id);const set=v=>el.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===String(v))));set(val);el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;set(b.dataset.v);fn(b.dataset.v)});return set}
+const km=m=>m>=10000?(m/1000).toFixed(0)+' km':m>=1000?(m/1000).toFixed(1)+' km':Math.round(m)+' m';
+const bear=(dx,dy)=>{const b=(Math.atan2(dx,-dy)/D2R+360)%360;return Math.round(b)+'° '+['N','NE','E','SE','S','SW','W','NW'][Math.round(b/45)%8]};
+function save(){try{localStorage.setItem('los-prefs',JSON.stringify({ho:st.ho,ht:st.ht,R:st.R,q:st.q,k:st.k,layer:st.layer,shade:st.shade,op:st.op}))}catch(e){}}
+const wrapLon=l=>((l+180)%360+360)%360-180;
+function hashStr(){return[st.lat.toFixed(5),wrapLon(st.lon).toFixed(5),+st.ho.toFixed(2),+st.ht.toFixed(2),st.R].join(',')}
+function setHash(){try{history.replaceState(null,'','#'+hashStr())}catch(e){}}
+
+/* ---------- run ---------- */
+let deb;function schedule(){clearTimeout(deb);deb=setTimeout(run,60)}
+async function run(){
+  const my=++token;save();setHash();
+  $('sum').textContent='Loading terrain…';prog(0.02);
+  const Rm=st.R*1000,p=plan(st.lat,st.lon,Rm,Q[st.q]);
+  const lt=await loadTiles(p,my);if(my!==token)return;
+  if(lt.miss===lt.list.length){prog(null);$('sum').textContent='Couldn’t load elevation data';$('sub').textContent='Check your connection, then move the pin to retry';return}
+  $('sum').textContent='Calculating…';
+  await new Promise(r=>setTimeout(r,20));if(my!==token)return;
+  grid=build(p,lt);
+  const ox=lon2x(st.lon,p.S)-p.X0,oy=lat2y(st.lat,p.S)-p.Y0;
+  res=viewshed(grid,{ox,oy,ho:st.ho,ht:st.ht,Rm,kRe:K[st.k]*RE});
+  res.ox=ox;res.oy=oy;
+  paint();stats();prog(null);
+  if(lastCheck)check(lastCheck);
+}
+function paint(){
+  if(!res)return;
+  const{w,h,S,X0,Y0}=grid,cv=document.createElement('canvas');cv.width=w;cv.height=h;
+  const cx=cv.getContext('2d'),im=cx.createImageData(w,h),u=new Uint32Array(im.data.buffer),v=res.vis,sh=st.shade;
+  for(let i=0;i<v.length;i++){const a=v[i];if(a===2)u[i]=VIS;else if(a===1&&sh)u[i]=HID}
+  cx.putImageData(im,0,0);
+  const b=[[y2lat(Y0,S),x2lon(X0,S)],[y2lat(Y0+h,S),x2lon(X0+w,S)]];
+  cv.toBlob(bl=>{
+    if(!bl)return;const url=URL.createObjectURL(bl),old=ovUrl;ovUrl=url;
+    if(!ov)ov=L.imageOverlay(url,b,{opacity:st.op/100,className:'vs',interactive:false}).addTo(map);
+    else{ov.setBounds(L.latLngBounds(b));ov.setUrl(url)}
+    if(old)setTimeout(()=>URL.revokeObjectURL(old),1500);
+  });
+}
+function gridLL(x,y){return[y2lat(grid.Y0+y,grid.S),x2lon(grid.X0+x,grid.S)]}
+function stats(){
+  const r=res,pct=r.ta?Math.round(100*r.va/r.ta):0,kRe=K[st.k]*RE;
+  const hor=Math.sqrt(2*kRe*Math.max(0,r.Z0))+Math.sqrt(2*kRe*st.ht);
+  const mpp=grid.rowMpp[Math.min(grid.h-1,Math.max(0,Math.floor(r.oy)))];
+  const area=r.va/1e6;
+  $('sPct').textContent=pct+'%';
+  $('sArea').textContent=(area>=100?Math.round(area).toLocaleString():area.toFixed(area>=10?1:2))+' km²';
+  $('sFar').textContent=km(r.far);
+  $('sFarL').textContent='farthest visible, '+bear(r.fx-r.ox,r.fy-r.oy);
+  $('sHor').textContent=km(hor);
+  $('sGround').textContent=Math.round(r.e0)+' m';
+  $('sEye').textContent=Math.round(r.Z0)+' m';
+  $('sCell').textContent='Grid ≈ '+(mpp>=100?Math.round(mpp/10)*10:Math.round(mpp))+' m';
+  $('sum').textContent=pct+'% visible · farthest '+km(r.far);
+  $('sub').textContent=st.mode==='check'?'Tap the map to check a point · tap here for settings':'Within '+st.R+' km · tap here for settings';
+  const wn=$('warn');
+  if(grid.miss){wn.style.display='block';wn.textContent=grid.miss+' of '+grid.tiles+' elevation tiles failed to load, so some areas show as flat sea level. Move the pin slightly to retry.'}else wn.style.display='none';
+  const fl=gridLL(r.fx,r.fy),ol=[st.lat,st.lon];
+  if(farLine)farLine.setLatLngs([ol,fl]);else farLine=L.polyline([ol,fl],{color:'#fff',weight:2,dashArray:'2 6',interactive:false}).addTo(map);
+  if(farDot)farDot.setLatLng(fl);else farDot=L.circleMarker(fl,{radius:6,color:'#fff',weight:2.5,fillColor:'#ff2e88',fillOpacity:1}).addTo(map).bindTooltip('Farthest visible ground');
+}
+
+/* ---------- point check & profile ---------- */
+function clearCheck(){lastCheck=null;lastProf=null;$('chk').classList.remove('on');if(tgtLine){map.removeLayer(tgtLine);tgtLine=null}if(tgtDot){map.removeLayer(tgtDot);tgtDot=null}}
+function check(ll){
+  lastCheck=ll;
+  if(!grid||!res){toast('Wait for the viewshed to finish first');return}
+  let lon=ll.lng;while(lon-st.lon>180)lon-=360;while(lon-st.lon<-180)lon+=360;
+  const{S,X0,Y0,w,h,elev,rowMpp}=grid,tx=lon2x(lon,S)-X0,ty=lat2y(ll.lat,S)-Y0,ox=res.ox,oy=res.oy;
+  $('chk').classList.add('on');openSheet(true);
+  const tl=[ll.lat,lon],ol=[st.lat,st.lon];
+  if(tx<0||ty<0||tx>=w||ty>=h){
+    $('chkTxt').textContent='Outside the loaded terrain';$('chkSub').textContent='Increase the range so it covers this point, then tap it again.';
+    lastProf=null;drawProfile();setTgt(ol,tl,'#888');return;
+  }
+  const len=Math.hypot(tx-ox,ty-oy),n=Math.max(2,Math.ceil(len/0.5)),D=new Float64Array(n+1),E=new Float64Array(n+1);
+  let d=0;
+  for(let i=0;i<=n;i++){
+    const x=ox+(tx-ox)*i/n,y=oy+(ty-oy)*i/n,r=Math.min(h-1,Math.max(0,y|0)),c=Math.min(w-1,Math.max(0,x|0));
+    if(i)d+=len/n*rowMpp[r];D[i]=d;E[i]=elev[r*w+c];
+  }
+  E[0]=res.e0;
+  const kRe2=2*K[st.k]*RE,DD=D[n]||1,Z0=res.Z0,ZT=E[n]+st.ht;
+  let gap=Infinity,gi=-1;
+  for(let i=1;i<n;i++){const b=D[i]*(DD-D[i])/kRe2,g=Z0+(ZT-Z0)*D[i]/DD-(E[i]+b);if(g<gap){gap=g;gi=i}}
+  const ok=gi<0||gap>=0;
+  $('chkTxt').textContent=ok?'In view':'Hidden by terrain';
+  $('chkSub').textContent=km(DD)+' away, '+bear(tx-ox,ty-oy)+' · ground there '+Math.round(E[n])+' m'+(gi<0?'':ok?' · clears terrain by '+Math.round(gap)+' m':' · blocked '+km(D[gi])+' out, '+Math.round(-gap)+' m too low');
+  lastProf={D,E,n,DD,Z0,ZT,kRe2,gi,ok};drawProfile();
+  setTgt(ol,tl,ok?'#ff2e88':'#555');
+}
+function setTgt(ol,tl,col){
+  if(tgtLine)tgtLine.setLatLngs([ol,tl]).setStyle({color:col});else tgtLine=L.polyline([ol,tl],{color:col,weight:3,interactive:false}).addTo(map);
+  if(tgtDot)tgtDot.setLatLng(tl).setStyle({fillColor:col});else tgtDot=L.circleMarker(tl,{radius:8,color:'#fff',weight:3,fillColor:col,fillOpacity:1,interactive:false}).addTo(map);
+}
+function drawProfile(){
+  const cv=$('prof'),pr=lastProf,dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+  if(!W)return;cv.width=W*dpr;cv.height=H*dpr;
+  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+  if(!pr)return;
+  const dark=matchMedia('(prefers-color-scheme: dark)').matches||document.documentElement.dataset.theme==='dark';
+  const{D,E,n,DD,Z0,ZT,kRe2,gi,ok}=pr,Y=new Float64Array(n+1);
+  let lo=Infinity,hi=-Infinity;
+  for(let i=0;i<=n;i++){Y[i]=E[i]+D[i]*(DD-D[i])/kRe2;if(Y[i]<lo)lo=Y[i];if(Y[i]>hi)hi=Y[i]}
+  hi=Math.max(hi,Z0,ZT);const pad=(hi-lo)*0.12+5;lo-=pad*0.3;hi+=pad;
+  const L0=8,R0=W-8,T0=22,B0=H-20,sx=dd=>L0+(R0-L0)*dd/DD,sy=v=>B0-(B0-T0)*(v-lo)/(hi-lo);
+  g.beginPath();g.moveTo(sx(0),B0);for(let i=0;i<=n;i++)g.lineTo(sx(D[i]),sy(Y[i]));g.lineTo(sx(DD),B0);g.closePath();
+  g.fillStyle=dark?'#5b4c34':'#cdb68e';g.fill();
+  g.strokeStyle=dark?'#8a7550':'#a58a5c';g.lineWidth=1.5;g.beginPath();for(let i=0;i<=n;i++){const X=sx(D[i]),V=sy(Y[i]);i?g.lineTo(X,V):g.moveTo(X,V)}g.stroke();
+  g.strokeStyle=ok?'#ff2e88':(dark?'#cfd3da':'#30343b');g.lineWidth=2.5;g.setLineDash(ok?[]:[6,5]);
+  g.beginPath();g.moveTo(sx(0),sy(Z0));g.lineTo(sx(DD),sy(ZT));g.stroke();g.setLineDash([]);
+  const dot=(x,y,c)=>{g.beginPath();g.arc(x,y,5,0,7);g.fillStyle=c;g.fill();g.strokeStyle='#fff';g.lineWidth=2;g.stroke()};
+  dot(sx(0),sy(Z0),'#ff2e88');dot(sx(DD),sy(ZT),ok?'#ff2e88':'#555');
+  if(!ok&&gi>0){const X=sx(D[gi]),V=sy(Y[gi]);g.strokeStyle='#d9480f';g.lineWidth=2.5;g.beginPath();g.moveTo(X-6,V-6);g.lineTo(X+6,V+6);g.moveTo(X+6,V-6);g.lineTo(X-6,V+6);g.stroke()}
+  g.fillStyle=dark?'#9ba3ae':'#5d6470';g.font='12px Barlow,system-ui,sans-serif';
+  g.textAlign='left';g.fillText(Math.round(hi)+' m',L0,14);g.fillText('0',L0,H-5);
+  g.textAlign='right';g.fillText(km(DD),R0,H-5);
+}
+new ResizeObserver(drawProfile).observe($('prof'));
+
+/* ---------- interactions ---------- */
+function setViewpoint(lat,lon,fit){
+  st.lat=Math.max(-MAXLAT,Math.min(MAXLAT,lat));st.lon=lon;
+  marker.setLatLng([st.lat,st.lon]);ring.setLatLng([st.lat,st.lon]);
+  clearCheck();if(fit)fitRange();schedule();
+}
+function fitRange(){map.fitBounds(ring.getBounds(),{padding:[20,20]})}
+map.on('click',e=>{
+  $('res').classList.remove('on');
+  if(st.mode==='check')check(e.latlng);else setViewpoint(e.latlng.lat,e.latlng.lng);
+});
+marker.on('dragend',()=>{const p=marker.getLatLng();setViewpoint(p.lat,p.lng)});
+
+const sheet=$('sheet');
+function openSheet(on){sheet.classList.toggle('open',on);$('grab').setAttribute('aria-expanded',String(on));if(on)requestAnimationFrame(drawProfile)}
+$('grab').addEventListener('click',()=>openSheet(!sheet.classList.contains('open')));
+
+seg('mode',st.mode,v=>{st.mode=v;if(v==='view')clearCheck();toast(v==='check'?'Tap anywhere to test if you can see it':'Tap the map to move the viewpoint');if(res)stats()});
+seg('qual',st.q,v=>{st.q=+v;schedule()});
+seg('refr',st.k,v=>{st.k=+v;schedule()});
+seg('lay',st.layer,v=>{st.layer=+v;map.removeLayer(base);base=LAYERS[st.layer];base.addTo(map);base.bringToBack();save()});
+
+const ho=$('ho'),ht=$('ht'),rad=$('rad'),op=$('op'),shade=$('shade');
+ho.value=st.ho;ht.value=st.ht;
+const num=(el,key)=>el.addEventListener('change',()=>{const v=parseFloat(el.value);if(!(v>=0)){el.value=st[key];return}st[key]=Math.min(20000,v);el.value=st[key];schedule()});
+num(ho,'ho');num(ht,'ht');
+document.querySelectorAll('[data-ho]').forEach(b=>b.addEventListener('click',()=>{st.ho=+b.dataset.ho;ho.value=st.ho;schedule()}));
+document.querySelectorAll('[data-ht]').forEach(b=>b.addEventListener('click',()=>{st.ht=+b.dataset.ht;ht.value=st.ht;schedule()}));
+let ri=RAD.reduce((bi,v,i)=>Math.abs(v-st.R)<Math.abs(RAD[bi]-st.R)?i:bi,0);st.R=RAD[ri];rad.value=ri;
+const showR=()=>{$('rv').textContent=RAD[+rad.value]+' km radius'};showR();
+rad.addEventListener('input',()=>{showR();ring.setRadius(RAD[+rad.value]*1000)});
+rad.addEventListener('change',()=>{st.R=RAD[+rad.value];ring.setRadius(st.R*1000);schedule()});
+op.value=st.op;const showOp=()=>{$('opv').textContent=st.op+'%'};showOp();
+op.addEventListener('input',()=>{st.op=+op.value;showOp();if(ov)ov.setOpacity(st.op/100)});
+op.addEventListener('change',save);
+shade.checked=st.shade;shade.addEventListener('change',()=>{st.shade=shade.checked;save();paint()});
+$('fit').addEventListener('click',fitRange);
+$('share').addEventListener('click',async()=>{
+  const url=location.href.split('#')[0]+'#'+hashStr();
+  try{await navigator.clipboard.writeText(url);toast('Link copied')}catch(e){$('q').value=url;$('q').select();toast('Link placed in the search box: copy it from there',3500)}
+});
+
+/* search */
+const resEl=$('res');
+$('qf').addEventListener('submit',async e=>{
+  e.preventDefault();const q=$('q').value.trim();if(!q)return;$('q').blur();
+  const m=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if(m){const la=+m[1],lo=+m[2];if(Math.abs(la)<=90&&Math.abs(lo)<=180){resEl.classList.remove('on');map.setView([la,lo],10);setViewpoint(la,lo,true);return}}
+  resEl.innerHTML='<p>Searching…</p>';resEl.classList.add('on');
+  try{
+    const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q='+encodeURIComponent(q),{headers:{'Accept-Language':navigator.language||'en'}});
+    const js=await r.json();
+    if(!js.length){resEl.innerHTML='<p>No places found</p>';return}
+    resEl.innerHTML='';
+    js.forEach(p=>{const b=document.createElement('button');b.type='button';b.textContent=p.display_name;b.addEventListener('click',()=>{resEl.classList.remove('on');const la=+p.lat,lo=+p.lon;map.setView([la,lo],10);setViewpoint(la,lo,true)});resEl.appendChild(b)});
+  }catch(err){resEl.innerHTML='<p>Search failed. Check your connection.</p>'}
+});
+$('q').addEventListener('input',()=>{if(!$('q').value)resEl.classList.remove('on')});
+
+/* locate */
+$('loc').addEventListener('click',()=>{
+  if(!navigator.geolocation){toast('Location isn’t available in this browser');return}
+  toast('Finding you…');
+  navigator.geolocation.getCurrentPosition(p=>{setViewpoint(p.coords.latitude,p.coords.longitude,true);toast('Viewpoint set to your location')},
+    ()=>toast('Couldn’t get your location (permission or no fix)',3200),{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+});
+
+/* start */
+if(!coarse||innerWidth>=900)openSheet(true);
+fitRange();
+run();
+if(!fromHash)setTimeout(()=>toast('Tap anywhere on Earth to move the viewpoint',3200),600);
+}
+</script>
+</body>
+</html>
